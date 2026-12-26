@@ -1,3 +1,4 @@
+// Package command provides yes, which repeats a line.
 package command
 
 import (
@@ -6,44 +7,37 @@ import (
 	gloo "github.com/gloo-foo/framework"
 )
 
-// defaultText is the operand GNU yes repeats when none is given.
+// ErrNegativeCount is the error of a run whose count is below zero.
+const ErrNegativeCount gloo.Error = "yes: the count is negative"
+
+// defaultText is the line without an option.
 const defaultText YesText = "y"
 
-// Yes returns a Source that repeatedly emits a line until the downstream
-// consumer stops reading (the SIGPIPE analogue), mirroring GNU yes.
+// Yes is a source that repeats a line.
 //
-// Flags:
-//   - YesText(s): the operand to repeat (default "y")
-//   - YesCount(n): stop after n lines; 0 (the default) repeats forever
-func Yes(opts ...any) gloo.Source[[]byte] {
-	f := gloo.NewParameters[gloo.File, flags](options(opts)...).Flags
-	if f.text == "" {
-		f.text = defaultText
-	}
-	return yesSource{line: []byte(f.text), count: f.count}
+//   - Y1: The line is YesText, which can be empty. Without YesText it is "y".
+//   - Y2: YesCount(n) outputs n lines. YesCount(0) outputs nothing, and a
+//     negative count fails with ErrNegativeCount.
+//   - Y3: Without YesCount, the output ends when the consumer stops.
+//   - Y4: Each line is a copy, so a consumer can change it.
+func Yes(options ...Option) gloo.Source[[]byte] {
+	return source{settings: gloo.Configure(Settings{text: defaultText}, options...)}
 }
 
-// yesSource is an immutable Source: its fields are fixed at construction, so a
-// value is safe to copy and reuse across pipelines.
-type yesSource struct {
-	line  []byte
-	count YesCount
-}
+// source is the stream of one [Yes] call. It is a value, so it can run again.
+type source struct{ settings Settings }
 
-// Stream emits copies of the configured line. Each send is a fresh copy so a
-// downstream stage may retain or mutate it without aliasing the next emission.
-func (s yesSource) Stream(ctx context.Context) gloo.Stream[[]byte] {
-	return gloo.Generate(ctx, func(_ context.Context, send func([]byte) bool, _ func(error)) {
-		for i := YesCount(0); s.unbounded() || i < s.count; i++ {
-			if !send(s.copy()) {
+// Stream starts the lines.
+func (s source) Stream(ctx context.Context) gloo.Stream[[]byte] {
+	return gloo.Generate(ctx, func(_ context.Context, send func([]byte) bool, sendErr func(error)) {
+		if s.settings.count < 0 {
+			sendErr(ErrNegativeCount.With(nil, "count", int(s.settings.count)))
+			return
+		}
+		for n := YesCount(0); s.settings.hasLine(n); n++ {
+			if !send([]byte(s.settings.text)) {
 				return
 			}
 		}
 	})
 }
-
-// unbounded reports whether the source repeats forever (no count limit).
-func (s yesSource) unbounded() bool { return s.count == 0 }
-
-// copy returns a fresh copy of the line so emissions never alias each other.
-func (s yesSource) copy() []byte { return append([]byte(nil), s.line...) }

@@ -10,8 +10,11 @@ import (
 	command "github.com/gloo-foo/cmd-yes"
 )
 
+// Option is one setting of [Yes].
+type Option = command.Option
+
 // Yes re-exports the constructor.
-func Yes(opts ...any) gloo.Source[[]byte] { return command.Yes(opts...) }
+func Yes(options ...Option) gloo.Source[[]byte] { return command.Yes(options...) }
 
 // Text sets the operand to repeat (default "y").
 type Text = command.YesText
